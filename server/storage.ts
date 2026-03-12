@@ -26,7 +26,7 @@ export interface IStorage {
   getOrderItems(storageType?: string, part?: number): Promise<OrderItem[]>;
   getOrderItemsByRunId(runId: number): Promise<OrderItem[]>;
   checkOrderItem(id: number, checked: boolean): Promise<OrderItem>;
-  seedOrderItems(): Promise<void>;
+  getOrderItemsCount(): Promise<number>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -100,27 +100,9 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async seedOrderItems(): Promise<void> {
-    const existing = await db.select().from(orderItems);
-    if (existing.length > 0) return;
-
-    const items: InsertOrderItem[] = [
-      { orderId: 1, customerName: "PT Maju Jaya", productName: "Susu UHT 1L", quantity: 24, storageType: "Chilled", part: 1, checked: false },
-      { orderId: 1, customerName: "PT Maju Jaya", productName: "Keju Slice 200g", quantity: 12, storageType: "Chilled", part: 1, checked: false },
-      { orderId: 1, customerName: "PT Maju Jaya", productName: "Yogurt Stroberi 500g", quantity: 8, storageType: "Chilled", part: 1, checked: false },
-      { orderId: 2, customerName: "UD Sinar Terang", productName: "Minyak Goreng 2L", quantity: 48, storageType: "Dry", part: 1, checked: false },
-      { orderId: 2, customerName: "UD Sinar Terang", productName: "Tepung Terigu 5kg", quantity: 20, storageType: "Dry", part: 1, checked: false },
-      { orderId: 2, customerName: "UD Sinar Terang", productName: "Gula Pasir 1kg", quantity: 36, storageType: "Dry", part: 1, checked: false },
-      { orderId: 3, customerName: "CV Berkah Abadi", productName: "Mentega 250g", quantity: 30, storageType: "Chilled", part: 1, checked: false },
-      { orderId: 3, customerName: "CV Berkah Abadi", productName: "Krim Segar 500ml", quantity: 15, storageType: "Chilled", part: 1, checked: false },
-      { orderId: 4, customerName: "Toko Sejahtera", productName: "Beras Premium 5kg", quantity: 40, storageType: "Dry", part: 2, checked: false },
-      { orderId: 4, customerName: "Toko Sejahtera", productName: "Mie Instan (karton)", quantity: 10, storageType: "Dry", part: 2, checked: false },
-      { orderId: 4, customerName: "Toko Sejahtera", productName: "Kecap Manis 600ml", quantity: 24, storageType: "Dry", part: 2, checked: false },
-      { orderId: 5, customerName: "Restoran Bunda", productName: "Daging Sapi 1kg", quantity: 10, storageType: "Chilled", part: 2, checked: false },
-      { orderId: 5, customerName: "Restoran Bunda", productName: "Ayam Fillet 500g", quantity: 20, storageType: "Chilled", part: 2, checked: false },
-    ];
-
-    await db.insert(orderItems).values(items);
+  async getOrderItemsCount(): Promise<number> {
+    const all = await db.select().from(orderItems);
+    return all.length;
   }
 }
 

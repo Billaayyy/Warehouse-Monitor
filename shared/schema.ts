@@ -24,13 +24,32 @@ export const orders = pgTable("orders", {
 
 export const orderItems = pgTable("order_items", {
   id: serial("id").primaryKey(),
-  orderId: integer("order_id").notNull(),
+  // From CSV: Num
+  orderNum: text("order_num").notNull().default(""),
+  // From CSV: Name
   customerName: text("customer_name").notNull(),
+  // From CSV: Memo
   productName: text("product_name").notNull(),
+  // From CSV: Qty
   quantity: integer("quantity").notNull().default(1),
-  storageType: text("storage_type").notNull().default("Dry"),
+  // From CSV: Storage (DRY, CHILLER, FROZEN, AC)
+  storageType: text("storage_type").notNull().default("DRY"),
+  // From CSV: Part
   part: integer("part").notNull().default(1),
+  // From CSV: Check
   checked: boolean("checked").notNull().default(false),
+  // From CSV: Lot_Number
+  lotNumber: text("lot_number").notNull().default(""),
+  // From CSV: Barcode
+  barcode: text("barcode").notNull().default(""),
+  // From CSV: Date
+  itemDate: date("item_date"),
+  // From CSV: Route
+  route: text("route").notNull().default(""),
+  // From CSV: Note
+  note: text("note").notNull().default(""),
+  // Linked order id (optional)
+  orderId: integer("order_id"),
 });
 
 export const insertRunSchema = createInsertSchema(runs).omit({ id: true });

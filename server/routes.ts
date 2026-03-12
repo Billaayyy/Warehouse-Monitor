@@ -186,5 +186,7 @@ async function seedDatabase() {
     await storage.syncOrders();
   }
 
-  await storage.seedOrderItems();
+  // Order items data is imported from CSV - do not seed
+  const itemCount = await storage.getOrderItemsCount();
+  console.log(`Order items in DB: ${itemCount}`);
 }

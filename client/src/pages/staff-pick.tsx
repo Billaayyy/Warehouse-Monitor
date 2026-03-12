@@ -154,7 +154,7 @@ export default function StaffPick() {
               {items.map((item) => (
                 <div
                   key={item.id}
-                  className={`flex items-center gap-4 p-4 rounded-xl border transition-all duration-200 ${
+                  className={`flex items-start gap-4 p-4 rounded-xl border transition-all duration-200 ${
                     item.checked
                       ? "bg-green-50 border-green-200 dark:bg-green-950/20 dark:border-green-800"
                       : "bg-card border-border"
@@ -167,20 +167,31 @@ export default function StaffPick() {
                       checkMutation.mutate({ id: item.id, checked: !!val })
                     }
                     data-testid={`checkbox-item-${item.id}`}
-                    className="w-5 h-5"
+                    className="w-5 h-5 mt-0.5 flex-shrink-0"
                   />
                   <div className="flex-1 min-w-0">
-                    <p className={`font-semibold ${item.checked ? "line-through text-muted-foreground" : "text-foreground"}`}>
+                    <p className={`font-semibold text-sm leading-tight ${item.checked ? "line-through text-muted-foreground" : "text-foreground"}`}>
                       {item.productName}
                     </p>
-                    <p className="text-sm text-muted-foreground">{item.customerName}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{item.customerName}</p>
+                    <div className="flex flex-wrap gap-2 mt-1.5">
+                      {item.orderNum && (
+                        <span className="text-xs text-muted-foreground font-mono">{item.orderNum}</span>
+                      )}
+                      {item.lotNumber && (
+                        <span className="text-xs text-muted-foreground">Lot: {item.lotNumber}</span>
+                      )}
+                      {item.barcode && (
+                        <span className="text-xs text-muted-foreground font-mono">#{item.barcode}</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-right flex-shrink-0">
-                    <span className="text-sm font-bold text-foreground">{item.quantity}</span>
-                    <span className="text-xs text-muted-foreground ml-1">pcs</span>
+                  <div className="text-right flex-shrink-0 flex flex-col items-end gap-1">
+                    <span className="text-base font-bold text-foreground">{item.quantity}</span>
+                    <span className="text-xs text-muted-foreground">pcs</span>
                   </div>
                   {item.checked && (
-                    <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0 mt-0.5" />
                   )}
                 </div>
               ))}
