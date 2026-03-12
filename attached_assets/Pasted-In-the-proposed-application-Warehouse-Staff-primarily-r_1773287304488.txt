@@ -1,0 +1,32 @@
+In the proposed application, Warehouse Staff (primarily roles defined as Picker and Checker) transition from a paper-based manual system to a digital workflow facilitated by three specific screens
+. These screens are designed to automate time tracking, ensure data accuracy, and maintain the familiar reporting formats required by the client
+.
+1. Pick Screen (Screen 5)
+The Pick Screen is the primary operational interface for staff, replacing the physical printouts used in the legacy system
+.
+Digital Fulfillment: Items for the next day's planned deliveries are listed on-screen
+. Staff interact with this screen by checking off items digitally as they are picked
+.
+Database Integration: This action updates a checked boolean field in the order_items table, providing real-time status updates of the picking process
+.
+Targeted Data: The screen displays lists filtered by Storage Type (Chilled/Dry) and Part (session counter), ensuring staff only see the items relevant to their current run
+.
+2. Sign Off Screen (Screen 6)
+Once picking is complete, the Sign Off screen serves as the formal point of completion and accountability
+.
+Identity Recording: Both the Picker and Checker are required to enter their own names digitally on this screen
+.
+Automated Time Tracking: A significant improvement over the manual system is that start and finish times are recorded automatically by the app
+. These timestamps, along with the staff names, are stored in the runs table, which tracks every delivery session
+.
+3. Print View (Screen 7)
+Despite the digital-first approach, the Warehouse Staff still require a physical output that aligns with existing company standards
+.
+Legacy Consistency: This screen generates a print format that must exactly match the original "Print CBU" pivot table from the Excel system
+.
+Data Grouping: The output is organised to group data first by customer and then by products, facilitating easy final verification and loading
+.
+Context in Build Priority
+The development of these staff-facing screens is considered a high priority to ensure the core "picking" functionality is functional early in the build process
+. Specifically, building the Pick Screen (Priority 3), adding check-off functionality (Priority 4), and establishing the Sign Off process (Priority 5) are all scheduled to happen before the final Odoo API integration
+.
