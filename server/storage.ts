@@ -8,9 +8,8 @@ import {
   type Order,
   type InsertOrder,
   type OrderItem,
-  type InsertOrderItem,
 } from "@shared/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 
 export interface IStorage {
   getTodayRuns(): Promise<Run[]>;
@@ -18,9 +17,10 @@ export interface IStorage {
   getRunById(id: number): Promise<Run | undefined>;
   createRun(run: InsertRun): Promise<Run>;
   updateRun(id: number, updates: Partial<Run>): Promise<Run>;
+  deleteRun(id: number): Promise<void>;
 
   getPendingOrdersCount(): Promise<number>;
-  getAllOrders(): Promise<Order[]>;
+  getAllOrders(limit?: number, offset?: number): Promise<Order[]>;
   syncOrders(): Promise<number>;
 
   getOrderItems(storageType?: string, part?: number): Promise<OrderItem[]>;
@@ -31,11 +31,12 @@ export interface IStorage {
 
 export class DatabaseStorage implements IStorage {
   async getTodayRuns(): Promise<Run[]> {
-    return await db.select().from(runs);
+    const today = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+    return await db.select().from(runs).where(eq(runs.date, today));
   }
 
   async getAllRuns(): Promise<Run[]> {
-    return await db.select().from(runs);
+    return await db.select().from(runs).orderBy(runs.date);
   }
 
   async getRunById(id: number): Promise<Run | undefined> {
@@ -49,46 +50,56 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateRun(id: number, updates: Partial<Run>): Promise<Run> {
-    const [updated] = await db.update(runs).set(updates).where(eq(runs.id, id)).returning();
+    const [updated] = await db
+      .update(runs)
+      .set(updates)
+      .where(eq(runs.id, id))
+      .returning();
     return updated;
   }
 
-  async getPendingOrdersCount(): Promise<number> {
-    const pendingOrders = await db.select().from(orders).where(eq(orders.status, "pending"));
-    return pendingOrders.length;
+  async deleteRun(id: number): Promise<void> {
+    await db.delete(runs).where(eq(runs.id, id));
   }
 
-  async getAllOrders(): Promise<Order[]> {
-    return await db.select().from(orders);
+  async getPendingOrdersCount(): Promise<number> {
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(orders)
+      .where(eq(orders.status, "pending"));
+    return Number(count);
+  }
+
+  async getAllOrders(limit = 100, offset = 0): Promise<Order[]> {
+    return await db.select().from(orders).limit(limit).offset(offset);
   }
 
   async syncOrders(): Promise<number> {
-    const newOrders: InsertOrder[] = [
-      { orderNumber: `ODOO-${Math.floor(Math.random() * 10000)}`, status: "pending" },
-      { orderNumber: `ODOO-${Math.floor(Math.random() * 10000)}`, status: "pending" },
-      { orderNumber: `ODOO-${Math.floor(Math.random() * 10000)}`, status: "pending" },
-    ];
-    await db.insert(orders).values(newOrders);
-    return newOrders.length;
+    return 0;
   }
 
   async getOrderItems(storageType?: string, part?: number): Promise<OrderItem[]> {
-    let query = db.select().from(orderItems);
     const conditions = [];
     if (storageType) conditions.push(eq(orderItems.storageType, storageType));
     if (part !== undefined) conditions.push(eq(orderItems.part, part));
     if (conditions.length > 0) {
       return await db.select().from(orderItems).where(and(...conditions));
     }
-    return await db.select().from(orderItems);
+    return await db.select().from(orderItems).limit(500);
   }
 
   async getOrderItemsByRunId(runId: number): Promise<OrderItem[]> {
     const run = await this.getRunById(runId);
     if (!run) return [];
-    return await db.select().from(orderItems).where(
-      and(eq(orderItems.storageType, run.truckType), eq(orderItems.part, run.part))
-    );
+    return await db
+      .select()
+      .from(orderItems)
+      .where(
+        and(
+          eq(orderItems.storageType, run.truckType),
+          eq(orderItems.part, run.part)
+        )
+      );
   }
 
   async checkOrderItem(id: number, checked: boolean): Promise<OrderItem> {
@@ -101,8 +112,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getOrderItemsCount(): Promise<number> {
-    const all = await db.select().from(orderItems);
-    return all.length;
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(orderItems);
+    return Number(count);
   }
 }
 
