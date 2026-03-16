@@ -21,15 +21,19 @@ export function useQueueStatus() {
       const data = await res.json();
       return parseWithLogging(api.orders.queueStatus.responses[200], data, "orders.queueStatus");
     },
-    refetchInterval: 30000, // Poll every 30s to keep queue up to date
+    refetchInterval: 30000,
   });
 }
 
-export function useOrders() {
+export function useOrders(page = 0, pageSize = 50) {
   return useQuery({
-    queryKey: [api.orders.list.path],
+    queryKey: [api.orders.list.path, page, pageSize],
     queryFn: async () => {
-      const res = await fetch(api.orders.list.path, { credentials: "include" });
+      const params = new URLSearchParams({
+        limit: String(pageSize),
+        offset: String(page * pageSize),
+      });
+      const res = await fetch(`${api.orders.list.path}?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to fetch orders");
       const data = await res.json();
       return parseWithLogging(api.orders.list.responses[200], data, "orders.list");
@@ -47,17 +51,16 @@ export function useSyncOrders() {
         method: api.orders.sync.method,
         credentials: "include",
       });
-
-      if (!res.ok) throw new Error("Failed to sync orders from Odoo");
+      if (!res.ok) throw new Error("Failed to sync orders");
       const data = await res.json();
       return parseWithLogging(api.orders.sync.responses[200], data, "orders.sync");
     },
-    onSuccess: (data) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [api.orders.queueStatus.path] });
       queryClient.invalidateQueries({ queryKey: [api.orders.list.path] });
       toast({
         title: "Sync Complete",
-        description: `Successfully synced ${data.syncedCount} new orders.`,
+        description: "Orders are up to date.",
       });
     },
     onError: (error) => {
@@ -66,6 +69,6 @@ export function useSyncOrders() {
         title: "Sync Failed",
         description: error.message,
       });
-    }
+    },
   });
 }

@@ -44,6 +44,15 @@ export async function registerRoutes(
     res.json(run);
   });
 
+  // Delete run
+  app.delete("/api/runs/:id", async (req, res) => {
+    const id = parseInt(req.params.id);
+    const run = await storage.getRunById(id);
+    if (!run) return res.status(404).json({ message: "Run not found" });
+    await storage.deleteRun(id);
+    res.status(204).send();
+  });
+
   // ─── Orders ────────────────────────────────────────────────────────────────
   app.get(api.orders.queueStatus.path, async (req, res) => {
     const count = await storage.getPendingOrdersCount();
@@ -51,7 +60,9 @@ export async function registerRoutes(
   });
 
   app.get(api.orders.list.path, async (req, res) => {
-    const allOrders = await storage.getAllOrders();
+    const limit = req.query.limit ? parseInt(req.query.limit as string) : 100;
+    const offset = req.query.offset ? parseInt(req.query.offset as string) : 0;
+    const allOrders = await storage.getAllOrders(limit, offset);
     res.json(allOrders);
   });
 

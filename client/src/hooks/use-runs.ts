@@ -22,6 +22,7 @@ export function useTodayRuns() {
       const data = await res.json();
       return parseWithLogging(api.runs.today.responses[200], data, "runs.today");
     },
+    refetchInterval: 15000,
   });
 }
 
@@ -77,6 +78,45 @@ export function useCreateRun() {
         title: "Error creating run",
         description: error.message,
       });
-    }
+    },
+  });
+}
+
+export function useDeleteRun() {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const res = await fetch(`/api/runs/${id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to delete run");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [api.runs.today.path] });
+      queryClient.invalidateQueries({ queryKey: [api.runs.list.path] });
+      toast({ title: "Run Deleted", description: "The run has been removed." });
+    },
+    onError: (error) => {
+      toast({
+        variant: "destructive",
+        title: "Error deleting run",
+        description: error.message,
+      });
+    },
+  });
+}
+
+export function useRun(id: number) {
+  return useQuery({
+    queryKey: ["/api/runs", id],
+    queryFn: async () => {
+      const res = await fetch(buildUrl("/api/runs/:id", { id }), { credentials: "include" });
+      if (!res.ok) throw new Error("Run not found");
+      return res.json();
+    },
+    enabled: !!id,
   });
 }
