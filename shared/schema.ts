@@ -5,7 +5,8 @@ import { z } from "zod";
 export const runs = pgTable("runs", {
   id: serial("id").primaryKey(),
   date: date("date").notNull(),
-  area: text("area").notNull(),
+  // Auto-generated label e.g. "DRY Part 1"
+  area: text("area").notNull().default(""),
   truckType: text("truck_type").notNull(),
   part: integer("part").notNull().default(1),
   pickerName: text("picker_name").notNull().default(""),
@@ -32,6 +33,8 @@ export const orderItems = pgTable("order_items", {
   productName: text("product_name").notNull(),
   // From CSV: Qty
   quantity: integer("quantity").notNull().default(1),
+  // From CSV: U_M
+  unitOfMeasure: text("unit_of_measure").notNull().default(""),
   // From CSV: Storage (DRY, CHILLER, FROZEN, AC)
   storageType: text("storage_type").notNull().default("DRY"),
   // From CSV: Part
@@ -50,6 +53,10 @@ export const orderItems = pgTable("order_items", {
   note: text("note").notNull().default(""),
   // Linked order id (optional)
   orderId: integer("order_id"),
+  // Assigned to a specific run
+  runId: integer("run_id"),
+  // Selected for delivery in this run
+  selectedForRun: boolean("selected_for_run").notNull().default(false),
 });
 
 export const insertRunSchema = createInsertSchema(runs).omit({ id: true });

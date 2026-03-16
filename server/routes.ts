@@ -22,8 +22,15 @@ export async function registerRoutes(
 
   app.post(api.runs.create.path, async (req, res) => {
     try {
-      const input = api.runs.create.input.parse(req.body);
+      const { selectedItemIds, ...runData } = req.body;
+      const input = api.runs.create.input.parse(runData);
       const run = await storage.createRun(input);
+
+      // Assign selected order items to this run
+      if (Array.isArray(selectedItemIds) && selectedItemIds.length > 0) {
+        await storage.assignItemsToRun(run.id, selectedItemIds as number[]);
+      }
+
       res.status(201).json(run);
     } catch (err) {
       if (err instanceof z.ZodError) {
@@ -69,6 +76,25 @@ export async function registerRoutes(
   app.post(api.orders.sync.path, async (req, res) => {
     const syncedCount = await storage.syncOrders();
     res.json({ message: "Sync successful", syncedCount });
+  });
+
+  // ─── Customer List (for Create Run) ───────────────────────────────────────
+  // GET /api/orders/customers?storageType=DRY&part=1
+  app.get("/api/orders/customers", async (req, res) => {
+    const storageType = req.query.storageType as string | undefined;
+    const part = req.query.part ? parseInt(req.query.part as string) : undefined;
+    const customers = await storage.getCustomers(storageType, part);
+    res.json(customers);
+  });
+
+  // GET /api/orders/customer-items?customer=NAME&storageType=DRY&part=1
+  app.get("/api/orders/customer-items", async (req, res) => {
+    const customerName = req.query.customer as string;
+    if (!customerName) return res.status(400).json({ message: "customer param required" });
+    const storageType = req.query.storageType as string | undefined;
+    const part = req.query.part ? parseInt(req.query.part as string) : undefined;
+    const items = await storage.getCustomerItems(customerName, storageType, part);
+    res.json(items);
   });
 
   // ─── Staff – Pick Items ────────────────────────────────────────────────────
@@ -154,50 +180,11 @@ export async function registerRoutes(
 }
 
 async function seedDatabase() {
-  const existingRuns = await storage.getAllRuns();
-  if (existingRuns.length === 0) {
-    const today = new Date();
-    await storage.createRun({
-      date: today.toISOString(),
-      area: "North Zone",
-      truckType: "Chilled",
-      part: 1,
-      pickerName: "John Doe",
-      checkerName: "Alice Smith",
-      status: "active",
-      startTime: null,
-      finishTime: null,
-    });
-    await storage.createRun({
-      date: today.toISOString(),
-      area: "South Zone",
-      truckType: "Dry",
-      part: 1,
-      pickerName: "Bob Johnson",
-      checkerName: "Charlie Brown",
-      status: "planned",
-      startTime: null,
-      finishTime: null,
-    });
-    await storage.createRun({
-      date: today.toISOString(),
-      area: "West Zone",
-      truckType: "Dry",
-      part: 2,
-      pickerName: "",
-      checkerName: "",
-      status: "planned",
-      startTime: null,
-      finishTime: null,
-    });
-  }
-
   const existingOrders = await storage.getAllOrders();
   if (existingOrders.length === 0) {
     await storage.syncOrders();
   }
 
-  // Order items data is imported from CSV - do not seed
   const itemCount = await storage.getOrderItemsCount();
   console.log(`Order items in DB: ${itemCount}`);
 }

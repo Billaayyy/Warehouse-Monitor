@@ -1,141 +1,410 @@
+import { useState, useMemo } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { format } from "date-fns";
-import { CalendarIcon, ArrowLeft } from "lucide-react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  CalendarIcon, ArrowLeft, ChevronDown, ChevronRight,
+  Search, CheckSquare, Square, Users, Package, Loader2,
+} from "lucide-react";
 
-import { useCreateRun } from "@/hooks/use-runs";
-import { insertRunSchema } from "@shared/schema";
+import { insertRunSchema, type OrderItem } from "@shared/schema";
+import { api } from "@shared/routes";
+import { useToast } from "@/hooks/use-toast";
 
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
+  Form, FormControl, FormField, FormItem, FormLabel, FormMessage,
 } from "@/components/ui/form";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
+  Popover, PopoverContent, PopoverTrigger,
 } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 
+// ─── Types ────────────────────────────────────────────────────────────────────
+interface CustomerSummary {
+  customerName: string;
+  itemCount: number;
+  orderNums: string[];
+}
+
 const STORAGE_TYPES = [
-  { value: "DRY", label: "DRY", color: "text-amber-700" },
-  { value: "CHILLER", label: "CHILLER", color: "text-blue-600" },
-  { value: "FROZEN", label: "FROZEN", color: "text-cyan-600" },
-  { value: "AC", label: "AC", color: "text-violet-600" },
+  { value: "DRY", label: "DRY", color: "text-amber-700 border-amber-200 bg-amber-50" },
+  { value: "CHILLER", label: "CHILLER", color: "text-blue-600 border-blue-200 bg-blue-50" },
+  { value: "FROZEN", label: "FROZEN", color: "text-cyan-600 border-cyan-200 bg-cyan-50" },
+  { value: "AC", label: "AC", color: "text-violet-600 border-violet-200 bg-violet-50" },
 ];
+
+const PARTS = [1, 2, 3, 4, 5, 6];
 
 const formSchema = insertRunSchema.extend({
   date: z.date(),
-  part: z.coerce.number().min(1).max(2),
-});
+  part: z.coerce.number().min(1).max(6),
+}).omit({ area: true });
 
 type FormValues = z.infer<typeof formSchema>;
 
+// ─── Customer Row Component ───────────────────────────────────────────────────
+function CustomerRow({
+  customer,
+  storageType,
+  part,
+  selectedIds,
+  onToggleItem,
+  onToggleAll,
+}: {
+  customer: CustomerSummary;
+  storageType: string;
+  part: number;
+  selectedIds: Set<number>;
+  onToggleItem: (id: number) => void;
+  onToggleAll: (ids: number[], select: boolean) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const { data: items, isLoading } = useQuery<OrderItem[]>({
+    queryKey: ["/api/orders/customer-items", customer.customerName, storageType, part],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        customer: customer.customerName,
+        storageType,
+        part: String(part),
+      });
+      const res = await fetch(`/api/orders/customer-items?${params}`);
+      if (!res.ok) throw new Error("Failed to fetch customer items");
+      return res.json();
+    },
+    enabled: expanded,
+  });
+
+  const itemIds = items?.map(i => i.id) ?? [];
+  const selectedCount = itemIds.filter(id => selectedIds.has(id)).length;
+  const allSelected = itemIds.length > 0 && selectedCount === itemIds.length;
+  const someSelected = selectedCount > 0 && !allSelected;
+
+  const storageInfo = STORAGE_TYPES.find(s => s.value === storageType);
+
+  return (
+    <div className="border border-border/50 rounded-xl overflow-hidden" data-testid={`customer-row-${customer.customerName}`}>
+      {/* Customer Header */}
+      <div
+        className={`flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors ${
+          selectedCount > 0 ? "bg-primary/5" : "bg-white hover:bg-muted/30"
+        }`}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {/* Customer-level checkbox */}
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!items) {
+              setExpanded(true);
+              return;
+            }
+            onToggleAll(itemIds, !allSelected);
+          }}
+        >
+          <Checkbox
+            checked={allSelected}
+            data-state={someSelected ? "indeterminate" : allSelected ? "checked" : "unchecked"}
+            className="w-5 h-5"
+            data-testid={`checkbox-customer-${customer.customerName}`}
+          />
+        </div>
+
+        <div className="flex-1 min-w-0">
+          <p className="font-semibold text-sm text-foreground truncate">{customer.customerName}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {customer.itemCount} item{customer.itemCount !== 1 ? "s" : ""}
+            {" · "}
+            {customer.orderNums.slice(0, 2).join(", ")}
+            {customer.orderNums.length > 2 ? ` +${customer.orderNums.length - 2} more` : ""}
+          </p>
+        </div>
+
+        {selectedCount > 0 && (
+          <Badge className="bg-primary text-primary-foreground text-xs px-2 py-0.5 rounded-full flex-shrink-0">
+            {selectedCount} selected
+          </Badge>
+        )}
+
+        <div className="text-muted-foreground flex-shrink-0">
+          {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+        </div>
+      </div>
+
+      {/* Item Detail Table */}
+      {expanded && (
+        <div className="border-t border-border/40 bg-muted/10">
+          {isLoading ? (
+            <div className="p-4 space-y-2">
+              {[1, 2, 3].map(i => <Skeleton key={i} className="h-8 w-full rounded" />)}
+            </div>
+          ) : !items || items.length === 0 ? (
+            <p className="p-4 text-sm text-muted-foreground text-center">No items found.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border/30 bg-muted/20">
+                    <th className="w-8 py-2 px-3 text-center">
+                      <Checkbox
+                        checked={allSelected}
+                        onCheckedChange={(val) => onToggleAll(itemIds, !!val)}
+                        className="w-4 h-4"
+                      />
+                    </th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">No. SO</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">Produk</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground uppercase tracking-wider">QTY</th>
+                    <th className="py-2 px-3 text-center font-semibold text-muted-foreground uppercase tracking-wider">UoM</th>
+                    <th className="py-2 px-3 text-center font-semibold text-muted-foreground uppercase tracking-wider">Storage</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">Lot / Barcode</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item) => {
+                    const isSelected = selectedIds.has(item.id);
+                    const st = STORAGE_TYPES.find(s => s.value === item.storageType);
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`border-b border-border/20 transition-colors cursor-pointer ${
+                          isSelected ? "bg-primary/5" : "hover:bg-muted/20"
+                        }`}
+                        onClick={() => onToggleItem(item.id)}
+                        data-testid={`item-row-${item.id}`}
+                      >
+                        <td className="py-2 px-3 text-center" onClick={e => e.stopPropagation()}>
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={() => onToggleItem(item.id)}
+                            className="w-4 h-4"
+                            data-testid={`checkbox-item-${item.id}`}
+                          />
+                        </td>
+                        <td className="py-2 px-3 font-mono text-muted-foreground whitespace-nowrap">{item.orderNum}</td>
+                        <td className="py-2 px-3 font-medium text-foreground max-w-xs">
+                          <span className="line-clamp-2">{item.productName}</span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-bold text-foreground">{item.quantity}</td>
+                        <td className="py-2 px-3 text-center text-muted-foreground">{item.unitOfMeasure || "—"}</td>
+                        <td className="py-2 px-3 text-center">
+                          <Badge variant="outline" className={`text-xs font-bold px-1.5 py-0 border ${st?.color || ""}`}>
+                            {item.storageType}
+                          </Badge>
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">
+                          {item.lotNumber || item.barcode || "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
 export default function CreateRun() {
   const [, setLocation] = useLocation();
-  const createMutation = useCreateRun();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  // Config state
+  const [storageType, setStorageType] = useState("DRY");
+  const [part, setPart] = useState(1);
+
+  // Selected item IDs
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+
+  // Customer search filter
+  const [search, setSearch] = useState("");
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
       date: new Date(),
-      area: "",
       truckType: "DRY",
       part: 1,
       pickerName: "",
       checkerName: "",
       status: "planned",
+      startTime: null,
+      finishTime: null,
+    },
+  });
+
+  // Keep form truckType in sync with storageType state
+  const watchedTruckType = form.watch("truckType");
+  const watchedPart = form.watch("part");
+
+  // Fetch customers based on current storage + part
+  const { data: customers, isLoading: isLoadingCustomers } = useQuery<CustomerSummary[]>({
+    queryKey: ["/api/orders/customers", storageType, part],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        storageType,
+        part: String(part),
+      });
+      const res = await fetch(`/api/orders/customers?${params}`);
+      if (!res.ok) throw new Error("Failed to fetch customers");
+      return res.json();
+    },
+  });
+
+  // Filter by search
+  const filteredCustomers = useMemo(() => {
+    if (!customers) return [];
+    if (!search.trim()) return customers;
+    const q = search.toLowerCase();
+    return customers.filter(c => c.customerName.toLowerCase().includes(q));
+  }, [customers, search]);
+
+  // Toggle single item
+  const toggleItem = (id: number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  // Toggle all items for a customer
+  const toggleAll = (ids: number[], select: boolean) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (select) ids.forEach(id => next.add(id));
+      else ids.forEach(id => next.delete(id));
+      return next;
+    });
+  };
+
+  // Select all visible customers (expand + select all their items)
+  const selectAllFiltered = async () => {
+    if (!filteredCustomers.length) return;
+    const allIds: number[] = [];
+    for (const c of filteredCustomers) {
+      const params = new URLSearchParams({ customer: c.customerName, storageType, part: String(part) });
+      const res = await fetch(`/api/orders/customer-items?${params}`);
+      if (res.ok) {
+        const items: OrderItem[] = await res.json();
+        items.forEach(i => allIds.push(i.id));
+      }
+    }
+    setSelectedIds(new Set(allIds));
+  };
+
+  const clearAll = () => setSelectedIds(new Set());
+
+  // Create run mutation
+  const createMutation = useMutation({
+    mutationFn: async (data: FormValues) => {
+      const autoArea = `${data.truckType} Part ${data.part}`;
+      const payload = {
+        ...data,
+        area: autoArea,
+        date: format(data.date, "yyyy-MM-dd"),
+        selectedItemIds: Array.from(selectedIds),
+      };
+      const res = await fetch(api.runs.create.path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "include",
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.message || "Failed to create run");
+      }
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [api.runs.today.path] });
+      queryClient.invalidateQueries({ queryKey: [api.runs.list.path] });
+      toast({ title: "Run Created", description: `${selectedIds.size} items assigned to this run.` });
+      setLocation("/");
+    },
+    onError: (error) => {
+      toast({ variant: "destructive", title: "Error", description: error.message });
     },
   });
 
   function onSubmit(data: FormValues) {
-    const payload = {
-      ...data,
-      date: format(data.date, "yyyy-MM-dd"),
-    };
-
-    createMutation.mutate(payload, {
-      onSuccess: () => {
-        setLocation("/");
-      },
-    });
+    if (selectedIds.size === 0) {
+      toast({ variant: "destructive", title: "Pilih item terlebih dahulu", description: "Centang minimal 1 produk sebelum membuat run." });
+      return;
+    }
+    createMutation.mutate(data);
   }
 
+  const storageColor = STORAGE_TYPES.find(s => s.value === storageType)?.color || "";
+
   return (
-    <div className="max-w-2xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
 
       <header>
         <Button
-          variant="ghost"
-          size="sm"
+          variant="ghost" size="sm"
           onClick={() => setLocation("/")}
-          className="mb-4 text-muted-foreground hover:text-foreground"
+          className="mb-3 text-muted-foreground hover:text-foreground"
           data-testid="button-back"
         >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Dashboard
+          <ArrowLeft className="w-4 h-4 mr-2" /> Back to Dashboard
         </Button>
         <h1 className="text-3xl font-display font-bold text-foreground">Create New Run</h1>
-        <p className="text-muted-foreground mt-2">Schedule a new picking and delivery session.</p>
+        <p className="text-muted-foreground mt-1">Pilih customer dan produk yang akan dikirim dalam sesi ini.</p>
       </header>
 
-      <Card className="border-border/50 shadow-md bg-white rounded-2xl overflow-hidden">
-        <CardHeader className="bg-muted/30 border-b border-border/40 pb-6">
-          <CardTitle>Session Details</CardTitle>
-          <CardDescription>Fill out the required information to allocate a new run.</CardDescription>
-        </CardHeader>
-        <CardContent className="p-8">
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* ── Session Config Card ── */}
+          <Card className="border-border/50 shadow-sm bg-white rounded-2xl">
+            <CardHeader className="border-b border-border/40 bg-muted/20 pb-4">
+              <CardTitle className="text-base">Session Details</CardTitle>
+              <CardDescription>Atur storage type, part, dan petugas untuk run ini.</CardDescription>
+            </CardHeader>
+            <CardContent className="p-6">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {/* Date */}
                 <FormField
                   control={form.control}
                   name="date"
                   render={({ field }) => (
-                    <FormItem className="flex flex-col">
-                      <FormLabel className="font-semibold text-foreground/80">Date</FormLabel>
+                    <FormItem className="flex flex-col col-span-2 md:col-span-1">
+                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Tanggal</FormLabel>
                       <Popover>
                         <PopoverTrigger asChild>
                           <FormControl>
                             <Button
-                              variant={"outline"}
+                              variant="outline"
                               data-testid="button-date-picker"
-                              className={`rounded-xl h-12 w-full pl-4 text-left font-normal ${!field.value && "text-muted-foreground"}`}
+                              className="h-10 w-full pl-3 text-left font-normal text-sm rounded-lg"
                             >
-                              {field.value ? (
-                                format(field.value, "PPP")
-                              ) : (
-                                <span>Pick a date</span>
-                              )}
+                              {field.value ? format(field.value, "dd MMM yyyy") : "Pilih tanggal"}
                               <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
                             </Button>
                           </FormControl>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar
-                            mode="single"
-                            selected={field.value}
-                            onSelect={field.onChange}
-                            initialFocus
-                          />
+                          <Calendar mode="single" selected={field.value} onSelect={field.onChange} initialFocus />
                         </PopoverContent>
                       </Popover>
                       <FormMessage />
@@ -143,22 +412,30 @@ export default function CreateRun() {
                   )}
                 />
 
+                {/* Storage Type */}
                 <FormField
                   control={form.control}
                   name="truckType"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-foreground/80">Storage Type</FormLabel>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Storage Type</FormLabel>
+                      <Select
+                        onValueChange={(val) => {
+                          field.onChange(val);
+                          setStorageType(val);
+                          setSelectedIds(new Set());
+                        }}
+                        defaultValue={field.value}
+                      >
                         <FormControl>
-                          <SelectTrigger className="rounded-xl h-12" data-testid="select-storage-type">
-                            <SelectValue placeholder="Select storage type" />
+                          <SelectTrigger className="h-10 rounded-lg text-sm" data-testid="select-storage-type">
+                            <SelectValue />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          {STORAGE_TYPES.map((s) => (
+                          {STORAGE_TYPES.map(s => (
                             <SelectItem key={s.value} value={s.value}>
-                              <span className={`font-semibold ${s.color}`}>{s.label}</span>
+                              <span className={`font-bold ${s.color.split(" ")[0]}`}>{s.label}</span>
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -167,119 +444,186 @@ export default function CreateRun() {
                     </FormItem>
                   )}
                 />
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <FormField
-                  control={form.control}
-                  name="area"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="font-semibold text-foreground/80">Delivery Area / Route</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="e.g. North Sector, Zone B"
-                          className="rounded-xl h-12"
-                          data-testid="input-area"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormDescription>The primary delivery route for this run.</FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
+                {/* Part */}
                 <FormField
                   control={form.control}
                   name="part"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-foreground/80">Part</FormLabel>
+                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Part</FormLabel>
                       <Select
-                        onValueChange={(val) => field.onChange(parseInt(val))}
+                        onValueChange={(val) => {
+                          field.onChange(parseInt(val));
+                          setPart(parseInt(val));
+                          setSelectedIds(new Set());
+                        }}
                         defaultValue={String(field.value)}
                       >
                         <FormControl>
-                          <SelectTrigger className="rounded-xl h-12" data-testid="select-part">
-                            <SelectValue placeholder="Select part" />
+                          <SelectTrigger className="h-10 rounded-lg text-sm" data-testid="select-part">
+                            <SelectValue />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          <SelectItem value="1">Part 1</SelectItem>
-                          <SelectItem value="2">Part 2</SelectItem>
+                          {PARTS.map(p => (
+                            <SelectItem key={p} value={String(p)}>Part {p}</SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
-                      <FormDescription>Picking batch — Part 1 (morning) or Part 2 (afternoon).</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-border/40">
+                {/* Picker */}
                 <FormField
                   control={form.control}
                   name="pickerName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-foreground/80">Picker Name</FormLabel>
+                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Users className="w-3 h-3" /> Picker
+                      </FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder="Assign picker"
-                          className="rounded-xl h-12"
-                          data-testid="input-picker-name"
-                          {...field}
-                        />
+                        <Input placeholder="Nama picker" className="h-10 rounded-lg text-sm" data-testid="input-picker-name" {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
 
+                {/* Checker */}
                 <FormField
                   control={form.control}
                   name="checkerName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-foreground/80">Checker Name</FormLabel>
+                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                        <Users className="w-3 h-3" /> Checker
+                      </FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder="Assign checker"
-                          className="rounded-xl h-12"
-                          data-testid="input-checker-name"
-                          {...field}
-                        />
+                        <Input placeholder="Nama checker" className="h-10 rounded-lg text-sm" data-testid="input-checker-name" {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
               </div>
+            </CardContent>
+          </Card>
 
-              <div className="pt-6 flex justify-end gap-4">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-xl h-12 px-8"
-                  onClick={() => setLocation("/")}
-                  data-testid="button-cancel"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={createMutation.isPending}
-                  className="rounded-xl h-12 px-8 font-semibold shadow-md shadow-primary/20 hover:-translate-y-0.5 transition-all"
-                  data-testid="button-submit"
-                >
-                  {createMutation.isPending ? "Creating..." : "Create Run"}
-                </Button>
+          {/* ── Customer List ── */}
+          <Card className="border-border/50 shadow-sm bg-white rounded-2xl overflow-hidden">
+            <CardHeader className="border-b border-border/40 bg-muted/20 pb-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Package className="w-4 h-4" />
+                    List Customer
+                    <Badge variant="outline" className={`text-xs font-bold border ml-1 ${storageColor}`}>
+                      {storageType} · Part {part}
+                    </Badge>
+                  </CardTitle>
+                  <CardDescription className="mt-1">
+                    {isLoadingCustomers
+                      ? "Memuat daftar customer..."
+                      : `${customers?.length || 0} customer, ${selectedIds.size} item dipilih`}
+                  </CardDescription>
+                </div>
+                <div className="flex gap-2 flex-shrink-0">
+                  <Button
+                    type="button" variant="outline" size="sm"
+                    className="rounded-lg text-xs h-8"
+                    onClick={clearAll}
+                    disabled={selectedIds.size === 0}
+                    data-testid="button-clear-all"
+                  >
+                    Clear All
+                  </Button>
+                </div>
               </div>
-            </form>
-          </Form>
-        </CardContent>
-      </Card>
+
+              {/* Search */}
+              <div className="relative mt-3">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  placeholder="Cari nama customer..."
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  className="pl-9 h-9 rounded-lg text-sm"
+                  data-testid="input-search-customer"
+                />
+              </div>
+            </CardHeader>
+
+            <CardContent className="p-4">
+              {isLoadingCustomers ? (
+                <div className="space-y-3">
+                  {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-14 w-full rounded-xl" />)}
+                </div>
+              ) : !filteredCustomers.length ? (
+                <div className="py-16 text-center text-muted-foreground">
+                  <Package className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                  <p className="font-medium">
+                    {search ? "Customer tidak ditemukan" : `Tidak ada data untuk ${storageType} Part ${part}`}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {filteredCustomers.map((customer) => (
+                    <CustomerRow
+                      key={customer.customerName}
+                      customer={customer}
+                      storageType={storageType}
+                      part={part}
+                      selectedIds={selectedIds}
+                      onToggleItem={toggleItem}
+                      onToggleAll={toggleAll}
+                    />
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* ── Submit Bar ── */}
+          <div className="sticky bottom-0 bg-background/80 backdrop-blur border-t border-border/40 -mx-4 px-4 py-4 flex items-center justify-between gap-4">
+            <div className="text-sm">
+              {selectedIds.size > 0 ? (
+                <span className="font-semibold text-primary">
+                  {selectedIds.size} produk dipilih
+                </span>
+              ) : (
+                <span className="text-muted-foreground">Centang produk yang akan dimasukkan ke run ini</span>
+              )}
+            </div>
+            <div className="flex gap-3">
+              <Button
+                type="button" variant="outline"
+                className="rounded-xl h-11 px-6"
+                onClick={() => setLocation("/")}
+                data-testid="button-cancel"
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={createMutation.isPending || selectedIds.size === 0}
+                className="rounded-xl h-11 px-8 font-semibold shadow-md gap-2"
+                data-testid="button-submit"
+              >
+                {createMutation.isPending ? (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Membuat Run...</>
+                ) : (
+                  `Buat Run (${selectedIds.size} item)`
+                )}
+              </Button>
+            </div>
+          </div>
+
+        </form>
+      </Form>
     </div>
   );
 }

@@ -6,10 +6,15 @@ import {
   type Run,
   type InsertRun,
   type Order,
-  type InsertOrder,
   type OrderItem,
 } from "@shared/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, isNull, inArray } from "drizzle-orm";
+
+export interface CustomerSummary {
+  customerName: string;
+  itemCount: number;
+  orderNums: string[];
+}
 
 export interface IStorage {
   getTodayRuns(): Promise<Run[]>;
@@ -23,15 +28,25 @@ export interface IStorage {
   getAllOrders(limit?: number, offset?: number): Promise<Order[]>;
   syncOrders(): Promise<number>;
 
+  // Customer list for Create Run
+  getCustomers(storageType?: string, part?: number): Promise<CustomerSummary[]>;
+  // Items for a specific customer (filtered by storage + part)
+  getCustomerItems(customerName: string, storageType?: string, part?: number): Promise<OrderItem[]>;
+
   getOrderItems(storageType?: string, part?: number): Promise<OrderItem[]>;
   getOrderItemsByRunId(runId: number): Promise<OrderItem[]>;
   checkOrderItem(id: number, checked: boolean): Promise<OrderItem>;
   getOrderItemsCount(): Promise<number>;
+
+  // Assign selected items to a run
+  assignItemsToRun(runId: number, itemIds: number[]): Promise<void>;
+  // Clear items from a run
+  clearRunItems(runId: number): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
   async getTodayRuns(): Promise<Run[]> {
-    const today = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+    const today = new Date().toISOString().split("T")[0];
     return await db.select().from(runs).where(eq(runs.date, today));
   }
 
@@ -59,6 +74,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteRun(id: number): Promise<void> {
+    // Clear items assigned to this run first
+    await this.clearRunItems(id);
     await db.delete(runs).where(eq(runs.id, id));
   }
 
@@ -78,6 +95,45 @@ export class DatabaseStorage implements IStorage {
     return 0;
   }
 
+  async getCustomers(storageType?: string, part?: number): Promise<CustomerSummary[]> {
+    const conditions = [];
+    if (storageType) conditions.push(eq(orderItems.storageType, storageType));
+    if (part !== undefined) conditions.push(eq(orderItems.part, part));
+
+    let query: typeof orderItems.$inferSelect[] = [];
+    if (conditions.length > 0) {
+      query = await db.select().from(orderItems).where(and(...conditions));
+    } else {
+      query = await db.select().from(orderItems).limit(5000);
+    }
+
+    // Group by customer
+    const customerMap = new Map<string, { itemCount: number; orderNums: Set<string> }>();
+    for (const item of query) {
+      if (!customerMap.has(item.customerName)) {
+        customerMap.set(item.customerName, { itemCount: 0, orderNums: new Set() });
+      }
+      const c = customerMap.get(item.customerName)!;
+      c.itemCount++;
+      if (item.orderNum) c.orderNums.add(item.orderNum);
+    }
+
+    return Array.from(customerMap.entries())
+      .map(([customerName, data]) => ({
+        customerName,
+        itemCount: data.itemCount,
+        orderNums: Array.from(data.orderNums),
+      }))
+      .sort((a, b) => a.customerName.localeCompare(b.customerName));
+  }
+
+  async getCustomerItems(customerName: string, storageType?: string, part?: number): Promise<OrderItem[]> {
+    const conditions = [eq(orderItems.customerName, customerName)];
+    if (storageType) conditions.push(eq(orderItems.storageType, storageType));
+    if (part !== undefined) conditions.push(eq(orderItems.part, part));
+    return await db.select().from(orderItems).where(and(...conditions));
+  }
+
   async getOrderItems(storageType?: string, part?: number): Promise<OrderItem[]> {
     const conditions = [];
     if (storageType) conditions.push(eq(orderItems.storageType, storageType));
@@ -89,17 +145,10 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getOrderItemsByRunId(runId: number): Promise<OrderItem[]> {
-    const run = await this.getRunById(runId);
-    if (!run) return [];
     return await db
       .select()
       .from(orderItems)
-      .where(
-        and(
-          eq(orderItems.storageType, run.truckType),
-          eq(orderItems.part, run.part)
-        )
-      );
+      .where(eq(orderItems.runId, runId));
   }
 
   async checkOrderItem(id: number, checked: boolean): Promise<OrderItem> {
@@ -116,6 +165,21 @@ export class DatabaseStorage implements IStorage {
       .select({ count: sql<number>`count(*)` })
       .from(orderItems);
     return Number(count);
+  }
+
+  async assignItemsToRun(runId: number, itemIds: number[]): Promise<void> {
+    if (itemIds.length === 0) return;
+    await db
+      .update(orderItems)
+      .set({ runId, selectedForRun: true })
+      .where(inArray(orderItems.id, itemIds));
+  }
+
+  async clearRunItems(runId: number): Promise<void> {
+    await db
+      .update(orderItems)
+      .set({ runId: null, selectedForRun: false })
+      .where(eq(orderItems.runId, runId));
   }
 }
 

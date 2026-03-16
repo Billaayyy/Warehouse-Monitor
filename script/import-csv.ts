@@ -56,6 +56,7 @@ async function main() {
     customerName: string;
     productName: string;
     quantity: number;
+    unitOfMeasure: string;
     storageType: string;
     part: number;
     checked: boolean;
@@ -87,6 +88,7 @@ async function main() {
     const dateStr = obj["Date"]?.trim() || "";
     const route = obj["Route"]?.trim() || "";
     const note = obj["Note"]?.trim() || "";
+    const unitOfMeasure = obj["U_M"]?.trim() || "";
 
     if (!orderNum || !customerName) {
       skipped++;
@@ -107,6 +109,7 @@ async function main() {
       customerName,
       productName,
       quantity: qty,
+      unitOfMeasure,
       storageType: storageType || "DRY",
       part,
       checked,
@@ -151,6 +154,7 @@ async function main() {
       customerName: r.customerName,
       productName: r.productName,
       quantity: r.quantity,
+      unitOfMeasure: r.unitOfMeasure,
       storageType: r.storageType,
       part: r.part,
       checked: r.checked,
