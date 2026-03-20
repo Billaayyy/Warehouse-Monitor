@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -7,7 +7,7 @@ import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarIcon, ArrowLeft, ChevronDown, ChevronRight,
-  Search, CheckSquare, Square, Users, Package, Loader2,
+  Search, Users, Package, Loader2,
 } from "lucide-react";
 
 import { insertRunSchema, type OrderItem } from "@shared/schema";
@@ -20,15 +20,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Form, FormControl, FormField, FormItem, FormLabel, FormMessage,
-} from "@/components/ui/form";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
-import {
-  Popover, PopoverContent, PopoverTrigger,
-} from "@/components/ui/popover";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -39,22 +33,20 @@ interface CustomerSummary {
 }
 
 const STORAGE_TYPES = [
-  { value: "DRY", label: "DRY", color: "text-amber-700 border-amber-200 bg-amber-50" },
+  { value: "DRY",     label: "DRY",     color: "text-amber-700 border-amber-200 bg-amber-50" },
   { value: "CHILLER", label: "CHILLER", color: "text-blue-600 border-blue-200 bg-blue-50" },
-  { value: "FROZEN", label: "FROZEN", color: "text-cyan-600 border-cyan-200 bg-cyan-50" },
-  { value: "AC", label: "AC", color: "text-violet-600 border-violet-200 bg-violet-50" },
+  { value: "FROZEN",  label: "FROZEN",  color: "text-cyan-600 border-cyan-200 bg-cyan-50" },
+  { value: "AC",      label: "AC",      color: "text-violet-600 border-violet-200 bg-violet-50" },
 ];
-
 const PARTS = [1, 2, 3, 4, 5, 6];
 
 const formSchema = insertRunSchema.extend({
   date: z.date(),
   part: z.coerce.number().min(1).max(6),
 }).omit({ area: true });
-
 type FormValues = z.infer<typeof formSchema>;
 
-// ─── Customer Row Component ───────────────────────────────────────────────────
+// ─── CustomerRow ──────────────────────────────────────────────────────────────
 function CustomerRow({
   customer,
   storageType,
@@ -71,6 +63,8 @@ function CustomerRow({
   onToggleAll: (ids: number[], select: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  // When checkbox is clicked before items are loaded, queue the action
+  const [pendingSelectAll, setPendingSelectAll] = useState<boolean | null>(null);
 
   const { data: items, isLoading } = useQuery<OrderItem[]>({
     queryKey: ["/api/orders/customer-items", customer.customerName, storageType, part],
@@ -85,65 +79,87 @@ function CustomerRow({
       return res.json();
     },
     enabled: expanded,
+    staleTime: 60_000,
   });
 
-  const itemIds = items?.map(i => i.id) ?? [];
-  const selectedCount = itemIds.filter(id => selectedIds.has(id)).length;
+  // When items arrive and there's a pending select-all, execute it
+  useEffect(() => {
+    if (pendingSelectAll !== null && items && items.length > 0) {
+      onToggleAll(items.map(i => i.id), pendingSelectAll);
+      setPendingSelectAll(null);
+    }
+  }, [items, pendingSelectAll, onToggleAll]);
+
+  const itemIds = useMemo(() => items?.map(i => i.id) ?? [], [items]);
+  const selectedCount = useMemo(
+    () => itemIds.filter(id => selectedIds.has(id)).length,
+    [itemIds, selectedIds]
+  );
   const allSelected = itemIds.length > 0 && selectedCount === itemIds.length;
   const someSelected = selectedCount > 0 && !allSelected;
 
-  const storageInfo = STORAGE_TYPES.find(s => s.value === storageType);
+  // Handle customer-level checkbox click
+  const handleCustomerCheck = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    const shouldSelect = !allSelected;
+    if (!items) {
+      // Items not loaded yet — expand and queue the select-all
+      setExpanded(true);
+      setPendingSelectAll(shouldSelect);
+    } else {
+      onToggleAll(itemIds, shouldSelect);
+    }
+  }, [allSelected, items, itemIds, onToggleAll]);
+
+  const storageColor = STORAGE_TYPES.find(s => s.value === storageType)?.color || "";
 
   return (
     <div className="border border-border/50 rounded-xl overflow-hidden" data-testid={`customer-row-${customer.customerName}`}>
-      {/* Customer Header */}
+      {/* Customer Header Row */}
       <div
-        className={`flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors ${
+        className={`flex items-center gap-3 px-4 py-3 select-none ${
           selectedCount > 0 ? "bg-primary/5" : "bg-white hover:bg-muted/30"
         }`}
-        onClick={() => setExpanded(!expanded)}
       >
-        {/* Customer-level checkbox */}
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!items) {
-              setExpanded(true);
-              return;
-            }
-            onToggleAll(itemIds, !allSelected);
-          }}
-        >
+        {/* Customer checkbox — stopPropagation so expand doesn't also fire */}
+        <div onClick={handleCustomerCheck} className="cursor-pointer">
           <Checkbox
-            checked={allSelected}
-            data-state={someSelected ? "indeterminate" : allSelected ? "checked" : "unchecked"}
-            className="w-5 h-5"
+            checked={someSelected ? "indeterminate" : allSelected}
+            className="w-5 h-5 pointer-events-none"
             data-testid={`checkbox-customer-${customer.customerName}`}
           />
         </div>
 
-        <div className="flex-1 min-w-0">
+        {/* Customer name + meta — click to expand/collapse */}
+        <div
+          className="flex-1 min-w-0 cursor-pointer"
+          onClick={() => setExpanded(prev => !prev)}
+        >
           <p className="font-semibold text-sm text-foreground truncate">{customer.customerName}</p>
           <p className="text-xs text-muted-foreground mt-0.5">
             {customer.itemCount} item{customer.itemCount !== 1 ? "s" : ""}
             {" · "}
             {customer.orderNums.slice(0, 2).join(", ")}
-            {customer.orderNums.length > 2 ? ` +${customer.orderNums.length - 2} more` : ""}
+            {customer.orderNums.length > 2 ? ` +${customer.orderNums.length - 2}` : ""}
           </p>
         </div>
 
         {selectedCount > 0 && (
           <Badge className="bg-primary text-primary-foreground text-xs px-2 py-0.5 rounded-full flex-shrink-0">
-            {selectedCount} selected
+            {selectedCount} dipilih
           </Badge>
         )}
 
-        <div className="text-muted-foreground flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => setExpanded(prev => !prev)}
+          className="text-muted-foreground flex-shrink-0 p-1 rounded hover:bg-muted transition-colors"
+        >
           {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-        </div>
+        </button>
       </div>
 
-      {/* Item Detail Table */}
+      {/* Expanded Item Table */}
       {expanded && (
         <div className="border-t border-border/40 bg-muted/10">
           {isLoading ? (
@@ -151,7 +167,7 @@ function CustomerRow({
               {[1, 2, 3].map(i => <Skeleton key={i} className="h-8 w-full rounded" />)}
             </div>
           ) : !items || items.length === 0 ? (
-            <p className="p-4 text-sm text-muted-foreground text-center">No items found.</p>
+            <p className="p-4 text-sm text-muted-foreground text-center">Tidak ada item.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -159,8 +175,10 @@ function CustomerRow({
                   <tr className="border-b border-border/30 bg-muted/20">
                     <th className="w-8 py-2 px-3 text-center">
                       <Checkbox
-                        checked={allSelected}
-                        onCheckedChange={(val) => onToggleAll(itemIds, !!val)}
+                        checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                        onCheckedChange={(val) => {
+                          if (val !== "indeterminate") onToggleAll(itemIds, !!val);
+                        }}
                         className="w-4 h-4"
                       />
                     </th>
@@ -169,7 +187,7 @@ function CustomerRow({
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground uppercase tracking-wider">QTY</th>
                     <th className="py-2 px-3 text-center font-semibold text-muted-foreground uppercase tracking-wider">UoM</th>
                     <th className="py-2 px-3 text-center font-semibold text-muted-foreground uppercase tracking-wider">Storage</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">Lot / Barcode</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">Lot</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -179,22 +197,31 @@ function CustomerRow({
                     return (
                       <tr
                         key={item.id}
-                        className={`border-b border-border/20 transition-colors cursor-pointer ${
+                        className={`border-b border-border/20 transition-colors ${
                           isSelected ? "bg-primary/5" : "hover:bg-muted/20"
                         }`}
-                        onClick={() => onToggleItem(item.id)}
                         data-testid={`item-row-${item.id}`}
                       >
-                        <td className="py-2 px-3 text-center" onClick={e => e.stopPropagation()}>
+                        {/* Checkbox cell — click only toggles this item */}
+                        <td
+                          className="py-2 px-3 text-center"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleItem(item.id);
+                          }}
+                        >
                           <Checkbox
                             checked={isSelected}
-                            onCheckedChange={() => onToggleItem(item.id)}
-                            className="w-4 h-4"
+                            className="w-4 h-4 pointer-events-none"
                             data-testid={`checkbox-item-${item.id}`}
                           />
                         </td>
                         <td className="py-2 px-3 font-mono text-muted-foreground whitespace-nowrap">{item.orderNum}</td>
-                        <td className="py-2 px-3 font-medium text-foreground max-w-xs">
+                        {/* Product name cell — click also toggles item */}
+                        <td
+                          className="py-2 px-3 font-medium text-foreground max-w-xs cursor-pointer"
+                          onClick={() => onToggleItem(item.id)}
+                        >
                           <span className="line-clamp-2">{item.productName}</span>
                         </td>
                         <td className="py-2 px-3 text-right font-bold text-foreground">{item.quantity}</td>
@@ -204,9 +231,7 @@ function CustomerRow({
                             {item.storageType}
                           </Badge>
                         </td>
-                        <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">
-                          {item.lotNumber || item.barcode || "—"}
-                        </td>
+                        <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">{item.lotNumber || "—"}</td>
                       </tr>
                     );
                   })}
@@ -226,14 +251,9 @@ export default function CreateRun() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  // Config state
   const [storageType, setStorageType] = useState("DRY");
   const [part, setPart] = useState(1);
-
-  // Selected item IDs
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-
-  // Customer search filter
   const [search, setSearch] = useState("");
 
   const form = useForm<FormValues>({
@@ -250,76 +270,49 @@ export default function CreateRun() {
     },
   });
 
-  // Keep form truckType in sync with storageType state
-  const watchedTruckType = form.watch("truckType");
-  const watchedPart = form.watch("part");
-
-  // Fetch customers based on current storage + part
-  const { data: customers, isLoading: isLoadingCustomers } = useQuery<CustomerSummary[]>({
-    queryKey: ["/api/orders/customers", storageType, part],
-    queryFn: async () => {
-      const params = new URLSearchParams({
-        storageType,
-        part: String(part),
-      });
-      const res = await fetch(`/api/orders/customers?${params}`);
-      if (!res.ok) throw new Error("Failed to fetch customers");
-      return res.json();
-    },
-  });
-
-  // Filter by search
-  const filteredCustomers = useMemo(() => {
-    if (!customers) return [];
-    if (!search.trim()) return customers;
-    const q = search.toLowerCase();
-    return customers.filter(c => c.customerName.toLowerCase().includes(q));
-  }, [customers, search]);
-
-  // Toggle single item
-  const toggleItem = (id: number) => {
+  // Stable toggle callbacks — avoids infinite re-render in children
+  const toggleItem = useCallback((id: number) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
-  };
+  }, []);
 
-  // Toggle all items for a customer
-  const toggleAll = (ids: number[], select: boolean) => {
+  const toggleAll = useCallback((ids: number[], select: boolean) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
       if (select) ids.forEach(id => next.add(id));
       else ids.forEach(id => next.delete(id));
       return next;
     });
-  };
+  }, []);
 
-  // Select all visible customers (expand + select all their items)
-  const selectAllFiltered = async () => {
-    if (!filteredCustomers.length) return;
-    const allIds: number[] = [];
-    for (const c of filteredCustomers) {
-      const params = new URLSearchParams({ customer: c.customerName, storageType, part: String(part) });
-      const res = await fetch(`/api/orders/customer-items?${params}`);
-      if (res.ok) {
-        const items: OrderItem[] = await res.json();
-        items.forEach(i => allIds.push(i.id));
-      }
-    }
-    setSelectedIds(new Set(allIds));
-  };
+  const clearAll = useCallback(() => setSelectedIds(new Set()), []);
 
-  const clearAll = () => setSelectedIds(new Set());
+  // Customer list
+  const { data: customers, isLoading: isLoadingCustomers } = useQuery<CustomerSummary[]>({
+    queryKey: ["/api/orders/customers", storageType, part],
+    queryFn: async () => {
+      const params = new URLSearchParams({ storageType, part: String(part) });
+      const res = await fetch(`/api/orders/customers?${params}`);
+      if (!res.ok) throw new Error("Failed to fetch customers");
+      return res.json();
+    },
+  });
 
-  // Create run mutation
+  const filteredCustomers = useMemo(() => {
+    if (!customers) return [];
+    const q = search.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter(c => c.customerName.toLowerCase().includes(q));
+  }, [customers, search]);
+
   const createMutation = useMutation({
     mutationFn: async (data: FormValues) => {
-      const autoArea = `${data.truckType} Part ${data.part}`;
       const payload = {
         ...data,
-        area: autoArea,
+        area: `${data.truckType} Part ${data.part}`,
         date: format(data.date, "yyyy-MM-dd"),
         selectedItemIds: Array.from(selectedIds),
       };
@@ -330,7 +323,7 @@ export default function CreateRun() {
         credentials: "include",
       });
       if (!res.ok) {
-        const err = await res.json();
+        const err = await res.json().catch(() => ({ message: "Failed to create run" }));
         throw new Error(err.message || "Failed to create run");
       }
       return res.json();
@@ -338,7 +331,7 @@ export default function CreateRun() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [api.runs.today.path] });
       queryClient.invalidateQueries({ queryKey: [api.runs.list.path] });
-      toast({ title: "Run Created", description: `${selectedIds.size} items assigned to this run.` });
+      toast({ title: "Run Dibuat", description: `${selectedIds.size} item ditambahkan ke run ini.` });
       setLocation("/");
     },
     onError: (error) => {
@@ -354,10 +347,10 @@ export default function CreateRun() {
     createMutation.mutate(data);
   }
 
-  const storageColor = STORAGE_TYPES.find(s => s.value === storageType)?.color || "";
+  const storageInfo = STORAGE_TYPES.find(s => s.value === storageType);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-8">
 
       <header>
         <Button
@@ -365,6 +358,7 @@ export default function CreateRun() {
           onClick={() => setLocation("/")}
           className="mb-3 text-muted-foreground hover:text-foreground"
           data-testid="button-back"
+          type="button"
         >
           <ArrowLeft className="w-4 h-4 mr-2" /> Back to Dashboard
         </Button>
@@ -375,31 +369,28 @@ export default function CreateRun() {
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
 
-          {/* ── Session Config Card ── */}
+          {/* ── Session Config ── */}
           <Card className="border-border/50 shadow-sm bg-white rounded-2xl">
             <CardHeader className="border-b border-border/40 bg-muted/20 pb-4">
               <CardTitle className="text-base">Session Details</CardTitle>
-              <CardDescription>Atur storage type, part, dan petugas untuk run ini.</CardDescription>
+              <CardDescription>Storage type, part, tanggal, dan petugas run ini.</CardDescription>
             </CardHeader>
             <CardContent className="p-6">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
                 {/* Date */}
                 <FormField
                   control={form.control}
                   name="date"
                   render={({ field }) => (
-                    <FormItem className="flex flex-col col-span-2 md:col-span-1">
-                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Tanggal</FormLabel>
+                    <FormItem className="flex flex-col">
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Tanggal</FormLabel>
                       <Popover>
                         <PopoverTrigger asChild>
                           <FormControl>
-                            <Button
-                              variant="outline"
-                              data-testid="button-date-picker"
-                              className="h-10 w-full pl-3 text-left font-normal text-sm rounded-lg"
-                            >
-                              {field.value ? format(field.value, "dd MMM yyyy") : "Pilih tanggal"}
-                              <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
+                            <Button variant="outline" type="button" data-testid="button-date-picker"
+                              className="h-10 w-full pl-3 text-left font-normal text-sm rounded-lg justify-start">
+                              {field.value ? format(field.value, "dd MMM yyyy") : "Pilih"}
+                              <CalendarIcon className="ml-auto h-4 w-4 opacity-40" />
                             </Button>
                           </FormControl>
                         </PopoverTrigger>
@@ -418,13 +409,9 @@ export default function CreateRun() {
                   name="truckType"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Storage Type</FormLabel>
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Storage</FormLabel>
                       <Select
-                        onValueChange={(val) => {
-                          field.onChange(val);
-                          setStorageType(val);
-                          setSelectedIds(new Set());
-                        }}
+                        onValueChange={(val) => { field.onChange(val); setStorageType(val); setSelectedIds(new Set()); }}
                         defaultValue={field.value}
                       >
                         <FormControl>
@@ -451,13 +438,9 @@ export default function CreateRun() {
                   name="part"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">Part</FormLabel>
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Part</FormLabel>
                       <Select
-                        onValueChange={(val) => {
-                          field.onChange(parseInt(val));
-                          setPart(parseInt(val));
-                          setSelectedIds(new Set());
-                        }}
+                        onValueChange={(val) => { field.onChange(parseInt(val)); setPart(parseInt(val)); setSelectedIds(new Set()); }}
                         defaultValue={String(field.value)}
                       >
                         <FormControl>
@@ -466,9 +449,7 @@ export default function CreateRun() {
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          {PARTS.map(p => (
-                            <SelectItem key={p} value={String(p)}>Part {p}</SelectItem>
-                          ))}
+                          {PARTS.map(p => <SelectItem key={p} value={String(p)}>Part {p}</SelectItem>)}
                         </SelectContent>
                       </Select>
                       <FormMessage />
@@ -482,7 +463,7 @@ export default function CreateRun() {
                   name="pickerName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                         <Users className="w-3 h-3" /> Picker
                       </FormLabel>
                       <FormControl>
@@ -499,7 +480,7 @@ export default function CreateRun() {
                   name="checkerName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="font-semibold text-xs uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                         <Users className="w-3 h-3" /> Checker
                       </FormLabel>
                       <FormControl>
@@ -516,37 +497,37 @@ export default function CreateRun() {
           {/* ── Customer List ── */}
           <Card className="border-border/50 shadow-sm bg-white rounded-2xl overflow-hidden">
             <CardHeader className="border-b border-border/40 bg-muted/20 pb-4">
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base flex items-center gap-2">
                     <Package className="w-4 h-4" />
                     List Customer
-                    <Badge variant="outline" className={`text-xs font-bold border ml-1 ${storageColor}`}>
+                    <Badge variant="outline" className={`text-xs font-bold border ${storageInfo?.color || ""}`}>
                       {storageType} · Part {part}
                     </Badge>
                   </CardTitle>
-                  <CardDescription className="mt-1">
-                    {isLoadingCustomers
-                      ? "Memuat daftar customer..."
-                      : `${customers?.length || 0} customer, ${selectedIds.size} item dipilih`}
-                  </CardDescription>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    {isLoadingCustomers ? "Memuat..." : `${filteredCustomers.length} customer · `}
+                    {selectedIds.size > 0 && (
+                      <span className="text-primary font-semibold">{selectedIds.size} item dipilih</span>
+                    )}
+                  </p>
                 </div>
-                <div className="flex gap-2 flex-shrink-0">
+                {selectedIds.size > 0 && (
                   <Button
                     type="button" variant="outline" size="sm"
                     className="rounded-lg text-xs h-8"
                     onClick={clearAll}
-                    disabled={selectedIds.size === 0}
                     data-testid="button-clear-all"
                   >
-                    Clear All
+                    Hapus Semua Pilihan
                   </Button>
-                </div>
+                )}
               </div>
 
               {/* Search */}
               <div className="relative mt-3">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
                 <Input
                   placeholder="Cari nama customer..."
                   value={search}
@@ -560,9 +541,9 @@ export default function CreateRun() {
             <CardContent className="p-4">
               {isLoadingCustomers ? (
                 <div className="space-y-3">
-                  {[...Array(6)].map((_, i) => <Skeleton key={i} className="h-14 w-full rounded-xl" />)}
+                  {[...Array(5)].map((_, i) => <Skeleton key={i} className="h-14 w-full rounded-xl" />)}
                 </div>
-              ) : !filteredCustomers.length ? (
+              ) : filteredCustomers.length === 0 ? (
                 <div className="py-16 text-center text-muted-foreground">
                   <Package className="w-10 h-10 mx-auto mb-3 opacity-30" />
                   <p className="font-medium">
@@ -587,21 +568,18 @@ export default function CreateRun() {
             </CardContent>
           </Card>
 
-          {/* ── Submit Bar ── */}
-          <div className="sticky bottom-0 bg-background/80 backdrop-blur border-t border-border/40 -mx-4 px-4 py-4 flex items-center justify-between gap-4">
-            <div className="text-sm">
-              {selectedIds.size > 0 ? (
-                <span className="font-semibold text-primary">
-                  {selectedIds.size} produk dipilih
-                </span>
-              ) : (
-                <span className="text-muted-foreground">Centang produk yang akan dimasukkan ke run ini</span>
-              )}
-            </div>
-            <div className="flex gap-3">
+          {/* ── Action Buttons (non-sticky, always visible at bottom) ── */}
+          <div className="flex items-center justify-between gap-4 bg-white border border-border/50 rounded-2xl px-6 py-4 shadow-sm">
+            <p className="text-sm text-muted-foreground">
+              {selectedIds.size > 0
+                ? <span className="font-semibold text-primary">{selectedIds.size} produk dipilih untuk run ini</span>
+                : "Centang produk yang akan dimasukkan ke run ini"}
+            </p>
+            <div className="flex items-center gap-3">
               <Button
-                type="button" variant="outline"
-                className="rounded-xl h-11 px-6"
+                type="button"
+                variant="outline"
+                className="rounded-xl h-10 px-5"
                 onClick={() => setLocation("/")}
                 data-testid="button-cancel"
               >
@@ -610,14 +588,13 @@ export default function CreateRun() {
               <Button
                 type="submit"
                 disabled={createMutation.isPending || selectedIds.size === 0}
-                className="rounded-xl h-11 px-8 font-semibold shadow-md gap-2"
+                className="rounded-xl h-10 px-6 font-semibold shadow-sm gap-2"
                 data-testid="button-submit"
               >
-                {createMutation.isPending ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Membuat Run...</>
-                ) : (
-                  `Buat Run (${selectedIds.size} item)`
-                )}
+                {createMutation.isPending
+                  ? <><Loader2 className="w-4 h-4 animate-spin" />Membuat...</>
+                  : `Buat Run (${selectedIds.size} item)`
+                }
               </Button>
             </div>
           </div>
