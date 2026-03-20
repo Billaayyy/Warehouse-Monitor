@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback, useRef, memo } from "react";
+import { useState, useMemo, useCallback, useRef, memo } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -46,6 +46,16 @@ const formSchema = insertRunSchema.extend({
 }).omit({ area: true });
 type FormValues = z.infer<typeof formSchema>;
 
+// Shared fetch function for customer items — defined outside component so it's stable
+function makeCustomerItemsFetcher(customerName: string, storageType: string, part: number) {
+  return async (): Promise<OrderItem[]> => {
+    const params = new URLSearchParams({ customer: customerName, storageType, part: String(part) });
+    const res = await fetch(`/api/orders/customer-items?${params}`);
+    if (!res.ok) throw new Error("Failed to fetch customer items");
+    return res.json();
+  };
+}
+
 // ─── CustomerRow ──────────────────────────────────────────────────────────────
 const CustomerRow = memo(function CustomerRow({
   customer,
@@ -63,37 +73,22 @@ const CustomerRow = memo(function CustomerRow({
   onToggleAll: (ids: number[], select: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const qc = useQueryClient();
 
-  // Use refs so we never put these in useEffect deps (prevents infinite loops)
-  const pendingSelectRef = useRef<boolean | null>(null);
+  // Keep onToggleAll stable without useEffect
   const onToggleAllRef = useRef(onToggleAll);
   onToggleAllRef.current = onToggleAll;
 
+  const queryKey = ["/api/orders/customer-items", customer.customerName, storageType, part] as const;
+
   const { data: items, isLoading } = useQuery<OrderItem[]>({
-    queryKey: ["/api/orders/customer-items", customer.customerName, storageType, part],
-    queryFn: async () => {
-      const params = new URLSearchParams({
-        customer: customer.customerName,
-        storageType,
-        part: String(part),
-      });
-      const res = await fetch(`/api/orders/customer-items?${params}`);
-      if (!res.ok) throw new Error("Failed to fetch customer items");
-      return res.json();
-    },
+    queryKey,
+    queryFn: makeCustomerItemsFetcher(customer.customerName, storageType, part),
     enabled: expanded,
     staleTime: 60_000,
   });
 
-  // Only depends on `items` — no callback in deps to prevent loop
-  useEffect(() => {
-    if (pendingSelectRef.current !== null && items && items.length > 0) {
-      const select = pendingSelectRef.current;
-      pendingSelectRef.current = null;
-      onToggleAllRef.current(items.map(i => i.id), select);
-    }
-  }, [items]);
-
+  // NO useEffect — derived state only
   const itemIds = useMemo(() => items?.map(i => i.id) ?? [], [items]);
   const selectedCount = useMemo(
     () => itemIds.filter(id => selectedIds.has(id)).length,
@@ -102,17 +97,18 @@ const CustomerRow = memo(function CustomerRow({
   const allSelected = itemIds.length > 0 && selectedCount === itemIds.length;
   const someSelected = selectedCount > 0 && !allSelected;
 
-  // Simple handlers — no useCallback needed, CustomerRow is memoized
-  function handleCustomerCheck(e: React.MouseEvent) {
+  // Async handler: if items already cached → instant; otherwise fetch first, then toggle
+  async function handleCustomerCheck(e: React.MouseEvent) {
     e.stopPropagation();
     const shouldSelect = !allSelected;
-    if (!items) {
-      // Items not loaded yet — expand the row and queue a select-all via ref
-      setExpanded(true);
-      pendingSelectRef.current = shouldSelect;
-    } else {
-      onToggleAllRef.current(itemIds, shouldSelect);
-    }
+    setExpanded(true);
+
+    const currentItems = items ?? await qc.fetchQuery({
+      queryKey,
+      queryFn: makeCustomerItemsFetcher(customer.customerName, storageType, part),
+      staleTime: 60_000,
+    });
+    onToggleAllRef.current(currentItems.map(i => i.id), shouldSelect);
   }
 
   const storageColor = STORAGE_TYPES.find(s => s.value === storageType)?.color || "";
