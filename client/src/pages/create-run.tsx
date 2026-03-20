@@ -406,23 +406,22 @@ export default function CreateRun() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Storage</FormLabel>
-                      <Select
-                        onValueChange={(val) => { field.onChange(val); setStorageType(val); setSelectedIds(new Set()); }}
-                        defaultValue={field.value}
-                      >
-                        <FormControl>
-                          <SelectTrigger className="h-10 rounded-lg text-sm" data-testid="select-storage-type">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
+                      <FormControl>
+                        <select
+                          data-testid="select-storage-type"
+                          value={field.value}
+                          onChange={(e) => {
+                            field.onChange(e.target.value);
+                            setStorageType(e.target.value);
+                            setSelectedIds(new Set());
+                          }}
+                          className="h-10 w-full px-3 rounded-lg border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
                           {STORAGE_TYPES.map(s => (
-                            <SelectItem key={s.value} value={s.value}>
-                              <span className={`font-bold ${s.color.split(" ")[0]}`}>{s.label}</span>
-                            </SelectItem>
+                            <option key={s.value} value={s.value}>{s.label}</option>
                           ))}
-                        </SelectContent>
-                      </Select>
+                        </select>
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -435,19 +434,21 @@ export default function CreateRun() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Part</FormLabel>
-                      <Select
-                        onValueChange={(val) => { field.onChange(parseInt(val)); setPart(parseInt(val)); setSelectedIds(new Set()); }}
-                        defaultValue={String(field.value)}
-                      >
-                        <FormControl>
-                          <SelectTrigger className="h-10 rounded-lg text-sm" data-testid="select-part">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {PARTS.map(p => <SelectItem key={p} value={String(p)}>Part {p}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
+                      <FormControl>
+                        <select
+                          data-testid="select-part"
+                          value={field.value}
+                          onChange={(e) => {
+                            const v = parseInt(e.target.value);
+                            field.onChange(v);
+                            setPart(v);
+                            setSelectedIds(new Set());
+                          }}
+                          className="h-10 w-full px-3 rounded-lg border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        >
+                          {PARTS.map(p => <option key={p} value={p}>Part {p}</option>)}
+                        </select>
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
