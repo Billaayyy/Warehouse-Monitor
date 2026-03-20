@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef, memo } from "react";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -47,7 +47,7 @@ const formSchema = insertRunSchema.extend({
 type FormValues = z.infer<typeof formSchema>;
 
 // ─── CustomerRow ──────────────────────────────────────────────────────────────
-function CustomerRow({
+const CustomerRow = memo(function CustomerRow({
   customer,
   storageType,
   part,
@@ -63,8 +63,11 @@ function CustomerRow({
   onToggleAll: (ids: number[], select: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  // When checkbox is clicked before items are loaded, queue the action
-  const [pendingSelectAll, setPendingSelectAll] = useState<boolean | null>(null);
+
+  // Use refs so we never put these in useEffect deps (prevents infinite loops)
+  const pendingSelectRef = useRef<boolean | null>(null);
+  const onToggleAllRef = useRef(onToggleAll);
+  onToggleAllRef.current = onToggleAll;
 
   const { data: items, isLoading } = useQuery<OrderItem[]>({
     queryKey: ["/api/orders/customer-items", customer.customerName, storageType, part],
@@ -82,13 +85,14 @@ function CustomerRow({
     staleTime: 60_000,
   });
 
-  // When items arrive and there's a pending select-all, execute it
+  // Only depends on `items` — no callback in deps to prevent loop
   useEffect(() => {
-    if (pendingSelectAll !== null && items && items.length > 0) {
-      onToggleAll(items.map(i => i.id), pendingSelectAll);
-      setPendingSelectAll(null);
+    if (pendingSelectRef.current !== null && items && items.length > 0) {
+      const select = pendingSelectRef.current;
+      pendingSelectRef.current = null;
+      onToggleAllRef.current(items.map(i => i.id), select);
     }
-  }, [items, pendingSelectAll, onToggleAll]);
+  }, [items]);
 
   const itemIds = useMemo(() => items?.map(i => i.id) ?? [], [items]);
   const selectedCount = useMemo(
@@ -98,18 +102,18 @@ function CustomerRow({
   const allSelected = itemIds.length > 0 && selectedCount === itemIds.length;
   const someSelected = selectedCount > 0 && !allSelected;
 
-  // Handle customer-level checkbox click
-  const handleCustomerCheck = useCallback((e: React.MouseEvent) => {
+  // Simple handlers — no useCallback needed, CustomerRow is memoized
+  function handleCustomerCheck(e: React.MouseEvent) {
     e.stopPropagation();
     const shouldSelect = !allSelected;
     if (!items) {
-      // Items not loaded yet — expand and queue the select-all
+      // Items not loaded yet — expand the row and queue a select-all via ref
       setExpanded(true);
-      setPendingSelectAll(shouldSelect);
+      pendingSelectRef.current = shouldSelect;
     } else {
-      onToggleAll(itemIds, shouldSelect);
+      onToggleAllRef.current(itemIds, shouldSelect);
     }
-  }, [allSelected, items, itemIds, onToggleAll]);
+  }
 
   const storageColor = STORAGE_TYPES.find(s => s.value === storageType)?.color || "";
 
@@ -243,7 +247,7 @@ function CustomerRow({
       )}
     </div>
   );
-}
+});
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function CreateRun() {
