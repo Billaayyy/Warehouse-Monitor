@@ -6,7 +6,7 @@ import { z } from "zod";
 import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  CalendarIcon, ArrowLeft, ChevronDown, ChevronRight,
+  ArrowLeft, ChevronDown, ChevronRight,
   Search, Users, Package, Loader2,
 } from "lucide-react";
 
@@ -22,8 +22,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface CustomerSummary {
@@ -384,20 +382,18 @@ export default function CreateRun() {
                   render={({ field }) => (
                     <FormItem className="flex flex-col">
                       <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Tanggal</FormLabel>
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <FormControl>
-                            <Button variant="outline" type="button" data-testid="button-date-picker"
-                              className="h-10 w-full pl-3 text-left font-normal text-sm rounded-lg justify-start">
-                              {field.value ? format(field.value, "dd MMM yyyy") : "Pilih"}
-                              <CalendarIcon className="ml-auto h-4 w-4 opacity-40" />
-                            </Button>
-                          </FormControl>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar mode="single" selected={field.value} onSelect={field.onChange} initialFocus />
-                        </PopoverContent>
-                      </Popover>
+                      <FormControl>
+                        <input
+                          type="date"
+                          data-testid="input-run-date"
+                          value={field.value ? format(field.value, "yyyy-MM-dd") : ""}
+                          onChange={(e) => {
+                            const d = e.target.value ? new Date(e.target.value + "T00:00:00") : undefined;
+                            field.onChange(d);
+                          }}
+                          className="h-10 w-full px-3 rounded-lg border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
