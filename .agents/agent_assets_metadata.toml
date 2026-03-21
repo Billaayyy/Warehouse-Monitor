@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "SAZWOqw06D7vLUWk8x37K"
+uri = "file://README.md"
+type = "text"
+title = "README — Warehouse Dashboard"
