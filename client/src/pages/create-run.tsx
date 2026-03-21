@@ -18,10 +18,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface CustomerSummary {
@@ -43,6 +41,37 @@ const formSchema = insertRunSchema.extend({
   part: z.coerce.number().min(1).max(6),
 }).omit({ area: true });
 type FormValues = z.infer<typeof formSchema>;
+
+// Pure-HTML checkbox — no Radix UI, no internal state → cannot cause infinite loops
+function SimpleCheck({
+  checked,
+  indeterminate,
+  size = "md",
+  testId,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  size?: "sm" | "md";
+  testId?: string;
+}) {
+  const dim = size === "sm" ? "w-4 h-4" : "w-5 h-5";
+  const active = checked || indeterminate;
+  return (
+    <div
+      data-testid={testId}
+      className={`shrink-0 rounded-sm border-2 border-primary flex items-center justify-center transition-colors select-none ${dim} ${active ? "bg-primary" : "bg-background"}`}
+    >
+      {checked && (
+        <svg className="w-2.5 h-2.5 text-primary-foreground" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2 6l3 3 5-5" />
+        </svg>
+      )}
+      {indeterminate && !checked && (
+        <div className="w-2.5 h-0.5 bg-primary-foreground rounded-full" />
+      )}
+    </div>
+  );
+}
 
 // Shared fetch function for customer items — defined outside component so it's stable
 function makeCustomerItemsFetcher(customerName: string, storageType: string, part: number) {
@@ -121,10 +150,11 @@ const CustomerRow = memo(function CustomerRow({
       >
         {/* Customer checkbox — stopPropagation so expand doesn't also fire */}
         <div onClick={handleCustomerCheck} className="cursor-pointer">
-          <Checkbox
-            checked={someSelected ? "indeterminate" : allSelected}
-            className="w-5 h-5 pointer-events-none"
-            data-testid={`checkbox-customer-${customer.customerName}`}
+          <SimpleCheck
+            checked={allSelected}
+            indeterminate={someSelected && !allSelected}
+            size="md"
+            testId={`checkbox-customer-${customer.customerName}`}
           />
         </div>
 
@@ -172,13 +202,16 @@ const CustomerRow = memo(function CustomerRow({
                 <thead>
                   <tr className="border-b border-border/30 bg-muted/20">
                     <th className="w-8 py-2 px-3 text-center">
-                      <Checkbox
-                        checked={allSelected ? true : someSelected ? "indeterminate" : false}
-                        onCheckedChange={(val) => {
-                          if (val !== "indeterminate") onToggleAll(itemIds, !!val);
-                        }}
-                        className="w-4 h-4"
-                      />
+                      <div
+                        className="cursor-pointer flex justify-center"
+                        onClick={() => onToggleAll(itemIds, !allSelected)}
+                      >
+                        <SimpleCheck
+                          checked={allSelected}
+                          indeterminate={someSelected && !allSelected}
+                          size="sm"
+                        />
+                      </div>
                     </th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">No. SO</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground uppercase tracking-wider">Produk</th>
@@ -208,11 +241,13 @@ const CustomerRow = memo(function CustomerRow({
                             onToggleItem(item.id);
                           }}
                         >
-                          <Checkbox
-                            checked={isSelected}
-                            className="w-4 h-4 pointer-events-none"
-                            data-testid={`checkbox-item-${item.id}`}
-                          />
+                          <div className="flex justify-center">
+                            <SimpleCheck
+                              checked={isSelected}
+                              size="sm"
+                              testId={`checkbox-item-${item.id}`}
+                            />
+                          </div>
                         </td>
                         <td className="py-2 px-3 font-mono text-muted-foreground whitespace-nowrap">{item.orderNum}</td>
                         {/* Product name cell — click also toggles item */}
